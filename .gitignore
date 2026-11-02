@@ -36,3 +36,14 @@ Thumbs.db
 
 # Custom verification scripts
 verify_system.js
+
+# Python & ML artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.venv
+.venv/
+ml-service/.venv/
+ml-service/chroma_data/
+ml-service/.pytest_cache/
+.vscode/

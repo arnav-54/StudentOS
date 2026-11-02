@@ -1,0 +1,177 @@
+[
+  {
+    "id": "pair_01",
+    "resume_summary": "Full stack developer with React, Node.js, Express, MongoDB, Prisma ORM, and JWT authentication. Built StudentOS platform.",
+    "target_job": "Full-Stack Node.js Developer with Express, MongoDB, Prisma, and React experience.",
+    "ground_truth_score": 0.92,
+    "ground_truth_relevant": 1
+  },
+  {
+    "id": "pair_02",
+    "resume_summary": "Frontend engineer proficient in React, Tailwind CSS, TypeScript, and modern responsive UI components.",
+    "target_job": "Frontend Software Engineer (React / TypeScript) building web apps and state management systems.",
+    "ground_truth_score": 0.90,
+    "ground_truth_relevant": 1
+  },
+  {
+    "id": "pair_03",
+    "resume_summary": "Machine Learning enthusiast with PyTorch, NLP sentence transformers, ChromaDB vector databases, and FastAPI.",
+    "target_job": "Applied AI / LLM Engineer Intern working with embeddings, vector search, and Python microservices.",
+    "ground_truth_score": 0.94,
+    "ground_truth_relevant": 1
+  },
+  {
+    "id": "pair_04",
+    "resume_summary": "Real-time backend developer with Socket.IO, WebSocket clustering, Redis pub/sub, and Node.js microservices.",
+    "target_job": "Backend Systems & Realtime Engineer building low latency event streaming and WebSockets.",
+    "ground_truth_score": 0.91,
+    "ground_truth_relevant": 1
+  },
+  {
+    "id": "pair_05",
+    "resume_summary": "Data analyst with SQL, Pandas, NumPy, statistical hypothesis testing, and Tableau dashboarding.",
+    "target_job": "Data Analyst & Business Intelligence transforming datasets into visual KPIs.",
+    "ground_truth_score": 0.88,
+    "ground_truth_relevant": 1
+  },
+  {
+    "id": "pair_06",
+    "resume_summary": "Mechanical engineer student with CAD, SolidWorks, thermodynamics, and manufacturing modeling.",
+    "target_job": "Frontend Software Engineer (React / TypeScript) building web apps and state management systems.",
+    "ground_truth_score": 0.15,
+    "ground_truth_relevant": 0
+  },
+  {
+    "id": "pair_07",
+    "resume_summary": "Graphic designer with Figma, Adobe Illustrator, Canva, typography, and brand identity design.",
+    "target_job": "Backend Systems & Realtime Engineer building low latency event streaming and WebSockets.",
+    "ground_truth_score": 0.12,
+    "ground_truth_relevant": 0
+  },
+  {
+    "id": "pair_08",
+    "resume_summary": "Content writer and SEO specialist with copywriting, blog editing, and keyword research.",
+    "target_job": "Applied AI / LLM Engineer Intern working with embeddings, vector search, and Python microservices.",
+    "ground_truth_score": 0.10,
+    "ground_truth_relevant": 0
+  },
+  {
+    "id": "pair_09",
+    "resume_summary": "Accountant with Tally, QuickBooks, GST filing, auditing, and corporate taxation.",
+    "target_job": "Full-Stack Node.js Developer with Express, MongoDB, Prisma, and React experience.",
+    "ground_truth_score": 0.08,
+    "ground_truth_relevant": 0
+  },
+  {
+    "id": "pair_10",
+    "resume_summary": "Civil engineer with AutoCAD, structural concrete analysis, survey surveying, and construction site management.",
+    "target_job": "Data Analyst & Business Intelligence transforming datasets into visual KPIs.",
+    "ground_truth_score": 0.18,
+    "ground_truth_relevant": 0
+  },
+  {
+    "id": "pair_11",
+    "resume_summary": "JavaScript developer with React and Vue fundamentals, HTML5, CSS3, and beginner Node.js.",
+    "target_job": "Frontend Software Engineer (React / TypeScript) building web apps and state management systems.",
+    "ground_truth_score": 0.82,
+    "ground_truth_relevant": 1
+  },
+  {
+    "id": "pair_12",
+    "resume_summary": "Python backend programmer with Django, PostgreSQL, REST APIs, and Docker containerization.",
+    "target_job": "Full-Stack Node.js Developer with Express, MongoDB, Prisma, and React experience.",
+    "ground_truth_score": 0.65,
+    "ground_truth_relevant": 1
+  },
+  {
+    "id": "pair_13",
+    "resume_summary": "Deep learning researcher with TensorFlow, Computer Vision, CNNs, image segmentation, and OpenCV.",
+    "target_job": "Applied AI / LLM Engineer Intern working with embeddings, vector search, and Python microservices.",
+    "ground_truth_score": 0.78,
+    "ground_truth_relevant": 1
+  },
+  {
+    "id": "pair_14",
+    "resume_summary": "DevOps engineer with Kubernetes, Helm, AWS EC2, S3, Terraform, and CI/CD pipelines.",
+    "target_job": "Backend Systems & Realtime Engineer building low latency event streaming and WebSockets.",
+    "ground_truth_score": 0.68,
+    "ground_truth_relevant": 1
+  },
+  {
+    "id": "pair_15",
+    "resume_summary": "BI Specialist with PowerBI, DAX formulas, SQL data warehousing, and ETL pipelines.",
+    "target_job": "Data Analyst & Business Intelligence transforming datasets into visual KPIs.",
+    "ground_truth_score": 0.86,
+    "ground_truth_relevant": 1
+  },
+  {
+    "id": "pair_16",
+    "resume_summary": "High school biology teacher with curriculum development, lecture delivery, and lab coordination.",
+    "target_job": "Full-Stack Node.js Developer with Express, MongoDB, Prisma, and React experience.",
+    "ground_truth_score": 0.05,
+    "ground_truth_relevant": 0
+  },
+  {
+    "id": "pair_17",
+    "resume_summary": "Sales manager with B2B cold calling, pipeline management, CRM, and lead generation.",
+    "target_job": "Frontend Software Engineer (React / TypeScript) building web apps and state management systems.",
+    "ground_truth_score": 0.11,
+    "ground_truth_relevant": 0
+  },
+  {
+    "id": "pair_18",
+    "resume_summary": "React developer with Redux Toolkit, React Query, Vite, Jest unit testing, and CSS Modules.",
+    "target_job": "Frontend Software Engineer (React / TypeScript) building web apps and state management systems.",
+    "ground_truth_score": 0.89,
+    "ground_truth_relevant": 1
+  },
+  {
+    "id": "pair_19",
+    "resume_summary": "Node.js API developer building Express microservices, JWT authentication, and MongoDB aggregation pipelines.",
+    "target_job": "Full-Stack Node.js Developer with Express, MongoDB, Prisma, and React experience.",
+    "ground_truth_score": 0.90,
+    "ground_truth_relevant": 1
+  },
+  {
+    "id": "pair_20",
+    "resume_summary": "LLM application builder with LangChain, LlamaIndex, RAG pipelines, Chroma vector store, and OpenAI API.",
+    "target_job": "Applied AI / LLM Engineer Intern working with embeddings, vector search, and Python microservices.",
+    "ground_truth_score": 0.93,
+    "ground_truth_relevant": 1
+  },
+  {
+    "id": "pair_21",
+    "resume_summary": "Hotel management graduate with front desk operations, room inventory, and guest relations.",
+    "target_job": "Data Analyst & Business Intelligence transforming datasets into visual KPIs.",
+    "ground_truth_score": 0.07,
+    "ground_truth_relevant": 0
+  },
+  {
+    "id": "pair_22",
+    "resume_summary": "Fashion stylist and retail store merchandising supervisor.",
+    "target_job": "Backend Systems & Realtime Engineer building low latency event streaming and WebSockets.",
+    "ground_truth_score": 0.04,
+    "ground_truth_relevant": 0
+  },
+  {
+    "id": "pair_23",
+    "resume_summary": "Full stack intern with Next.js, TypeScript, Tailwind, Prisma, and PostgreSQL deployment on Vercel.",
+    "target_job": "Full-Stack Node.js Developer with Express, MongoDB, Prisma, and React experience.",
+    "ground_truth_score": 0.85,
+    "ground_truth_relevant": 1
+  },
+  {
+    "id": "pair_24",
+    "resume_summary": "Database administrator with MySQL replication, backup recovery, indexing, and query tuning.",
+    "target_job": "Backend Systems & Realtime Engineer building low latency event streaming and WebSockets.",
+    "ground_truth_score": 0.72,
+    "ground_truth_relevant": 1
+  },
+  {
+    "id": "pair_25",
+    "resume_summary": "Python quantitative researcher with time-series forecasting, statistical arbitrage, and NumPy.",
+    "target_job": "Data Analyst & Business Intelligence transforming datasets into visual KPIs.",
+    "ground_truth_score": 0.80,
+    "ground_truth_relevant": 1
+  }
+]
