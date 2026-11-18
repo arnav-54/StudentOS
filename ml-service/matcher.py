@@ -6,6 +6,7 @@ Performs Skill Extraction and Gap Analysis between Candidate Profile and Target 
 import numpy as np
 from sklearn.metrics.pairwise import cosine_similarity
 from typing import List, Dict, Any
+from graph_rag import skill_graph
 
 class SemanticMatcher:
     @staticmethod
@@ -63,7 +64,7 @@ class SemanticMatcher:
             job_vec = job.get("vector")
             metrics = (
                 cls.calculate_metrics(candidate_vector, job_vec)
-                if job_vec and len(job_vec) > 0
+                if job_vec is not None and len(job_vec) > 0
                 else {
                     "cosine_similarity": job.get("ann_similarity_score", 0.75),
                     "dot_product": job.get("ann_similarity_score", 0.75),
@@ -77,8 +78,19 @@ class SemanticMatcher:
                 required_skills=job.get("required_skills", [])
             )
 
-            # Blended Score: 70% Semantic Embedding Similarity + 30% Exact Skill Coverage
-            raw_match = (metrics["cosine_similarity"] * 0.70) + (skill_analysis["skill_coverage_ratio"] * 0.30)
+            graph_info = skill_graph.evaluate_job_graph(
+                candidate_text=candidate_text,
+                candidate_skills=candidate_skills,
+                job_id=job["job_id"],
+                required_skills=job.get("required_skills", [])
+            )
+
+            # Blended Score: 55% Semantic Cosine + 25% GraphRAG Proximity + 20% Exact Skill Coverage
+            raw_match = (
+                (metrics["cosine_similarity"] * 0.55)
+                + (graph_info["graph_score"] * 0.25)
+                + (skill_analysis["skill_coverage_ratio"] * 0.20)
+            )
             match_percentage = int(round(raw_match * 100))
 
             scored_jobs.append({
@@ -92,6 +104,10 @@ class SemanticMatcher:
                 "cosine_similarity": metrics["cosine_similarity"],
                 "dot_product": metrics["dot_product"],
                 "l2_distance": metrics["l2_distance"],
+                "graph_score": graph_info["graph_score"],
+                "inferred_related_skills": graph_info["inferred_related_skills"],
+                "reasoning_paths": graph_info["reasoning_paths"],
+                "learning_paths": graph_info["learning_paths"],
                 "matched_skills": skill_analysis["matched_skills"],
                 "missing_skills": skill_analysis["missing_skills"],
                 "skill_coverage": f"{len(skill_analysis['matched_skills'])}/{len(job.get('required_skills', []))}"

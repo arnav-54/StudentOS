@@ -5,8 +5,10 @@ import {
     updateApplicationStatus, 
     deleteApplication,
     getSemanticJobMatches,
+    runCareerRagAgent,
     getMLEngineHealth,
-    getMLEngineEvals
+    getMLEngineEvals,
+    getMLTradeoffEvals
 } from '../controllers/jobs.js';
 import { authenticateToken } from '../middlewares/auth.js';
 
@@ -19,7 +21,9 @@ router.delete('/:id', authenticateToken, deleteApplication);
 
 // AI / ML Endpoints
 router.post('/semantic-match', authenticateToken, getSemanticJobMatches);
+router.post('/rag-agent', authenticateToken, runCareerRagAgent);
 router.get('/ml/health', authenticateToken, getMLEngineHealth);
 router.get('/ml/evals', authenticateToken, getMLEngineEvals);
+router.get('/ml/tradeoff-evals', authenticateToken, getMLTradeoffEvals);
 
 export default router;

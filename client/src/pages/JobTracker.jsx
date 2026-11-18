@@ -8,12 +8,16 @@ const JobTracker = () => {
     const [applications, setApplications] = useState([]);
     const [loading, setLoading] = useState(true);
 
-    // AI / ML Semantic matching states
+    // AI / ML Semantic matching & GraphRAG Agent states
     const [matchingLoading, setMatchingLoading] = useState(false);
     const [matchResults, setMatchResults] = useState(null);
     const [evalResults, setEvalResults] = useState(null);
+    const [tradeoffResults, setTradeoffResults] = useState(null);
     const [evalLoading, setEvalLoading] = useState(false);
     const [showEvalModal, setShowEvalModal] = useState(false);
+    const [ragQuestion, setRagQuestion] = useState('Which role fits me best and what skills should I learn next?');
+    const [ragLoading, setRagLoading] = useState(false);
+    const [ragResult, setRagResult] = useState(null);
 
     // Fetch applications from backend
     useEffect(() => {
@@ -104,29 +108,35 @@ const JobTracker = () => {
         }
     };
 
+    const getDraftContext = () => {
+        const savedDraft = localStorage.getItem('studentos_resume_draft');
+        let resumeText = '';
+        let skills = [];
+        if (savedDraft) {
+            try {
+                const parsed = JSON.parse(savedDraft);
+                resumeText = `${parsed.summary || ''}\nSkills: ${parsed.skillsText || ''}\nProjects: ${JSON.stringify(parsed.projects || [])}`;
+                if (parsed.skillsText) {
+                    skills = parsed.skillsText.split(',').map(s => s.trim()).filter(Boolean);
+                }
+            } catch (e) {
+                console.error('Draft parse notice:', e);
+            }
+        }
+        return {
+            resumeText,
+            skills: skills.length > 0 ? skills : ['React', 'Node.js', 'Express', 'MongoDB', 'JavaScript'],
+        };
+    };
+
     // Trigger AI / ML Semantic Matching via Python microservice
     const handleRunSemanticMatch = async () => {
         setMatchingLoading(true);
         try {
-            // Read active resume draft from local storage if available
-            const savedDraft = localStorage.getItem('studentos_resume_draft');
-            let resumeText = '';
-            let skills = [];
-            if (savedDraft) {
-                try {
-                    const parsed = JSON.parse(savedDraft);
-                    resumeText = `${parsed.summary || ''}\nSkills: ${parsed.skillsText || ''}\nProjects: ${JSON.stringify(parsed.projects || [])}`;
-                    if (parsed.skillsText) {
-                        skills = parsed.skillsText.split(',').map(s => s.trim()).filter(Boolean);
-                    }
-                } catch (e) {
-                    console.error('Draft parse notice:', e);
-                }
-            }
-
+            const { resumeText, skills } = getDraftContext();
             const res = await api.post('/jobs/semantic-match', {
                 resume_text: resumeText,
-                candidate_skills: skills.length > 0 ? skills : ['React', 'Node.js', 'Express', 'MongoDB', 'JavaScript'],
+                candidate_skills: skills,
                 top_k: 5
             });
 
@@ -140,13 +150,41 @@ const JobTracker = () => {
         }
     };
 
+    const handleAskRagAgent = async (e) => {
+        e.preventDefault();
+        if (!ragQuestion.trim()) return;
+        setRagLoading(true);
+        try {
+            const { resumeText, skills } = getDraftContext();
+            const res = await api.post('/jobs/rag-agent', {
+                question: ragQuestion,
+                resume_text: resumeText,
+                candidate_skills: skills,
+                top_k: 3
+            });
+            if (res.data) {
+                setRagResult(res.data);
+            }
+        } catch (err) {
+            console.error('RAG agent error:', err);
+        } finally {
+            setRagLoading(false);
+        }
+    };
+
     const handleFetchEvals = async () => {
         setEvalLoading(true);
         setShowEvalModal(true);
         try {
-            const res = await api.get('/jobs/ml/evals');
+            const [res, tradeoffRes] = await Promise.all([
+                api.get('/jobs/ml/evals'),
+                api.get('/jobs/ml/tradeoff-evals').catch(() => ({ data: null }))
+            ]);
             if (res.data) {
                 setEvalResults(res.data);
+            }
+            if (tradeoffRes?.data) {
+                setTradeoffResults(tradeoffRes.data);
             }
         } catch (err) {
             console.error('Failed to fetch ML evals:', err);
@@ -383,6 +421,51 @@ const JobTracker = () => {
                         </div>
                     </div>
 
+                                {/* GraphRAG & Tool-Calling Agent Bar */}
+                    <div className="p-4 rounded-2xl border border-slate-200/70 dark:border-zinc-800/80 bg-white/80 dark:bg-[#0A0A0C]/80 backdrop-blur-xl space-y-3">
+                        <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-slate-800 dark:text-zinc-200 flex items-center gap-1.5">
+                                <Sparkles className="h-3.5 w-3.5 text-brand-primary" />
+                                Ask GraphRAG Career Agent (PII-Scrubbed + Tool Calling)
+                            </span>
+                            {ragResult && (
+                                <span className="text-[10px] font-mono text-slate-400">
+                                    {ragResult.latency_ms}ms • PII redacted: {ragResult.pii_redacted_count} • {ragResult.synthesis_mode}
+                                </span>
+                            )}
+                        </div>
+                        <form onSubmit={handleAskRagAgent} className="flex gap-2">
+                            <input
+                                type="text"
+                                value={ragQuestion}
+                                onChange={(e) => setRagQuestion(e.target.value)}
+                                placeholder="Ask about best-fit roles, skill gaps, or graph learning paths..."
+                                className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/60 text-xs focus:outline-none"
+                            />
+                            <button
+                                type="submit"
+                                disabled={ragLoading}
+                                className="px-4 py-2 bg-slate-900 dark:bg-brand-primary text-white rounded-xl text-xs font-bold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                            >
+                                {ragLoading ? 'Running Tools...' : 'Ask Agent'}
+                            </button>
+                        </form>
+                        {ragResult && (
+                            <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-900/70 border border-slate-200/50 dark:border-zinc-800 space-y-2 text-xs">
+                                <p className="text-slate-700 dark:text-zinc-200 leading-relaxed">{ragResult.answer}</p>
+                                {ragResult.tool_trace && (
+                                    <div className="flex flex-wrap gap-1.5 pt-1">
+                                        {ragResult.tool_trace.map((t) => (
+                                            <span key={t.step} className="px-2 py-0.5 rounded text-[10px] font-mono bg-brand-primary/10 text-brand-primary border border-brand-primary/20">
+                                                {t.step}. {t.tool}
+                                            </span>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </div>
+
                     {/* Matched Job Results */}
                     {matchingLoading ? (
                         <div className="py-16 text-center space-y-3">
@@ -429,12 +512,21 @@ const JobTracker = () => {
                                                 {job.description}
                                             </p>
 
-                                            {/* Vector Metrics */}
-                                            <div className="flex items-center gap-3 text-[10px] font-mono bg-slate-50 dark:bg-zinc-900/60 p-2 rounded-lg border border-slate-100 dark:border-zinc-900">
+                                            {/* Vector & GraphRAG Metrics */}
+                                            <div className="flex flex-wrap items-center gap-3 text-[10px] font-mono bg-slate-50 dark:bg-zinc-900/60 p-2 rounded-lg border border-slate-100 dark:border-zinc-900">
                                                 <span className="text-slate-400">Cosine Sim: <strong className="text-slate-700 dark:text-zinc-200">{job.cosine_similarity}</strong></span>
-                                                <span className="text-slate-400">• Dot Product: <strong className="text-slate-700 dark:text-zinc-200">{job.dot_product}</strong></span>
+                                                {job.graph_score !== undefined && (
+                                                    <span className="text-slate-400">• GraphRAG: <strong className="text-purple-500">{job.graph_score}</strong></span>
+                                                )}
                                                 <span className="text-slate-400">• Coverage: <strong className="text-slate-700 dark:text-zinc-200">{job.skill_coverage}</strong></span>
                                             </div>
+
+                                            {/* GraphRAG Reasoning Paths */}
+                                            {job.reasoning_paths && job.reasoning_paths.length > 0 && (
+                                                <div className="text-[10px] font-mono text-purple-600 dark:text-purple-400 bg-purple-500/5 border border-purple-500/15 px-2.5 py-1.5 rounded-lg">
+                                                    Graph Path: {job.reasoning_paths[0]}
+                                                </div>
+                                            )}
 
                                             {/* Matched Skills */}
                                             <div className="space-y-1.5">
@@ -535,6 +627,29 @@ const JobTracker = () => {
                                     <p>• Relevant pair average cosine: <strong>{evalResults.mean_relevant_cosine_similarity}</strong></p>
                                     <p>• Irrelevant pair average cosine: <strong>{evalResults.mean_irrelevant_cosine_similarity}</strong></p>
                                 </div>
+
+                                {tradeoffResults && tradeoffResults.tradeoff_comparison && (
+                                    <div className="pt-3 border-t border-slate-200/60 dark:border-zinc-800 space-y-2">
+                                        <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                                            SQLite Trade-Off & Safety Eval ({tradeoffResults.dataset_size} pairs incl. hard negatives)
+                                        </span>
+                                        <div className="space-y-1">
+                                            {tradeoffResults.tradeoff_comparison.map((row) => (
+                                                <div key={row.method} className="flex justify-between items-center text-[11px] bg-slate-50 dark:bg-zinc-900/60 px-2.5 py-1.5 rounded-lg">
+                                                    <span className="font-semibold text-slate-700 dark:text-zinc-200">{row.method}</span>
+                                                    <span className="font-mono text-[10px] text-slate-500">
+                                                        AUC {row.roc_auc} • ρ {row.spearman_rho} • p95 {row.p95_latency_ms}ms
+                                                    </span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                        {tradeoffResults.responsible_ai_safety && (
+                                            <div className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
+                                                Safety: PII Scrub {(tradeoffResults.responsible_ai_safety.pii_scrub_pass_rate * 100).toFixed(0)}% • Injection Resisted: {String(tradeoffResults.responsible_ai_safety.prompt_injection_resisted)}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
                             </div>
                         ) : null}
                     </motion.div>
