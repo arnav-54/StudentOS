@@ -1,42 +1,68 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Briefcase, Plus, Trash2, MapPin, X, Sparkles, Cpu, CheckCircle2, AlertCircle, ArrowRight, Activity, BarChart2 } from 'lucide-react';
+import { Briefcase, Plus, Trash2, MapPin, X, Sparkles, CheckCircle2, AlertCircle, ArrowRight } from 'lucide-react';
 import api from '../services/api';
 
+// Strip section prefixes like "Languages: JavaScript" -> "JavaScript"
+const cleanSkillsList = (raw) => {
+    const items = Array.isArray(raw) ? raw : String(raw || '').split(/[,|\n]/);
+    return Array.from(
+        new Set(
+            items
+                .map((s) => String(s).replace(/^[a-zA-Z\s/]+:\s*/, '').trim())
+                .filter((s) => s.length > 0 && s.length <= 40)
+        )
+    );
+};
+
+// Detect the static fallback returned by server/src/controllers/jobs.js when ml-service is unreachable
+const isFallbackMatchResponse = (data) => {
+    if (!data || !Array.isArray(data.ranked_jobs)) return true;
+    const first = data.ranked_jobs[0];
+    return typeof data.pii_redacted_count !== 'number' || !first || typeof first.graph_score !== 'number';
+};
+
 const JobTracker = () => {
-    const [activeTab, setActiveTab] = useState('kanban'); // 'kanban' | 'semantic'
+    const [activeTab, setActiveTab] = useState('kanban'); // 'kanban' | 'matcher'
     const [applications, setApplications] = useState([]);
     const [loading, setLoading] = useState(true);
 
-    // AI / ML Semantic matching & GraphRAG Agent states
+    // Profile skills for accurate job matching
+    const [profileSkills, setProfileSkills] = useState([]);
+
+    // Job Matcher & Career Assistant states
     const [matchingLoading, setMatchingLoading] = useState(false);
     const [matchResults, setMatchResults] = useState(null);
-    const [evalResults, setEvalResults] = useState(null);
-    const [tradeoffResults, setTradeoffResults] = useState(null);
-    const [evalLoading, setEvalLoading] = useState(false);
-    const [showEvalModal, setShowEvalModal] = useState(false);
-    const [ragQuestion, setRagQuestion] = useState('Which role fits me best and what skills should I learn next?');
-    const [ragLoading, setRagLoading] = useState(false);
-    const [ragResult, setRagResult] = useState(null);
+    const [matchError, setMatchError] = useState('');
+    const [assistantQuestion, setAssistantQuestion] = useState('Which role fits me best and what skills should I learn next?');
+    const [assistantLoading, setAssistantLoading] = useState(false);
+    const [assistantResult, setAssistantResult] = useState(null);
+    const [assistantError, setAssistantError] = useState('');
 
-    // Fetch applications from backend
+    // Fetch applications & profile skills from backend
     useEffect(() => {
-        const fetchApplications = async () => {
+        const fetchInitialData = async () => {
             try {
-                const response = await api.get('/jobs');
-                if (response.data) {
-                    const list = Array.isArray(response.data) ? response.data : (response.data.applications || []);
+                const [jobsRes, profileRes] = await Promise.all([
+                    api.get('/jobs'),
+                    api.get('/profile').catch(() => ({ data: null })),
+                ]);
+                if (jobsRes.data) {
+                    const list = Array.isArray(jobsRes.data) ? jobsRes.data : (jobsRes.data.applications || []);
                     setApplications(list);
+                }
+                if (profileRes?.data?.skills && Array.isArray(profileRes.data.skills)) {
+                    setProfileSkills(cleanSkillsList(profileRes.data.skills));
                 }
             }
             catch (err) {
-                console.error('Failed to fetch applications:', err);
+                console.error('Failed to fetch initial data:', err);
             }
             finally {
                 setLoading(false);
             }
         };
-        fetchApplications();
+        fetchInitialData();
     }, []);
 
     // Sync to localStorage for Calendar integration
@@ -108,88 +134,126 @@ const JobTracker = () => {
         }
     };
 
-    const getDraftContext = () => {
-        const savedDraft = localStorage.getItem('studentos_resume_draft');
+    const getUserProfileContext = async () => {
+        let skills = profileSkills;
         let resumeText = '';
-        let skills = [];
+
+        // Always prefer live profile skills from /profile
+        try {
+            const profileRes = await api.get('/profile');
+            if (profileRes?.data?.skills && Array.isArray(profileRes.data.skills) && profileRes.data.skills.length > 0) {
+                skills = cleanSkillsList(profileRes.data.skills);
+                setProfileSkills(skills);
+            }
+            if (profileRes?.data?.bio) {
+                resumeText = `${profileRes.data.bio}\n`;
+            }
+        } catch {
+            // Continue with any previously loaded profile skills
+        }
+
+        // Add resume summary/projects for matching context, and use draft skills only if profile has none
+        const savedDraft = localStorage.getItem('studentos_resume_draft');
         if (savedDraft) {
             try {
                 const parsed = JSON.parse(savedDraft);
-                resumeText = `${parsed.summary || ''}\nSkills: ${parsed.skillsText || ''}\nProjects: ${JSON.stringify(parsed.projects || [])}`;
-                if (parsed.skillsText) {
-                    skills = parsed.skillsText.split(',').map(s => s.trim()).filter(Boolean);
+                resumeText += `${parsed.summary || ''}\nSkills: ${parsed.skillsText || ''}\nProjects: ${JSON.stringify(parsed.projects || [])}`;
+                if (skills.length === 0 && parsed.skillsText) {
+                    skills = cleanSkillsList(parsed.skillsText);
                 }
             } catch (e) {
                 console.error('Draft parse notice:', e);
             }
         }
-        return {
-            resumeText,
-            skills: skills.length > 0 ? skills : ['React', 'Node.js', 'Express', 'MongoDB', 'JavaScript'],
-        };
+
+        if (!resumeText.trim() && skills.length > 0) {
+            resumeText = `Skills: ${skills.join(', ')}`;
+        }
+
+        return { resumeText: resumeText.trim(), skills };
     };
 
-    // Trigger AI / ML Semantic Matching via Python microservice
-    const handleRunSemanticMatch = async () => {
+    // Align displayed matched/missing pills strictly with user's profile skills
+    const reconcileSkillsWithProfile = (job, userSkills) => {
+        const userSkillSet = new Set(userSkills.map((s) => s.toLowerCase()));
+        const allJobSkills = Array.from(new Set([...(job.matched_skills || []), ...(job.missing_skills || [])]));
+        const matched = allJobSkills.filter((skill) => userSkillSet.has(skill.toLowerCase()));
+        const missing = allJobSkills.filter((skill) => !userSkillSet.has(skill.toLowerCase()));
+        return { matched, missing };
+    };
+
+    const handleRunJobMatch = async () => {
         setMatchingLoading(true);
+        setMatchError('');
         try {
-            const { resumeText, skills } = getDraftContext();
+            const { resumeText, skills } = await getUserProfileContext();
+            if (skills.length === 0 && !resumeText) {
+                setMatchResults(null);
+                setMatchError('Add skills to your Profile or Resume Builder first to see matching jobs.');
+                return;
+            }
+
             const res = await api.post('/jobs/semantic-match', {
                 resume_text: resumeText,
                 candidate_skills: skills,
                 top_k: 5
             });
 
-            if (res.data) {
-                setMatchResults(res.data);
+            if (isFallbackMatchResponse(res.data)) {
+                setMatchResults(null);
+                setMatchError('The Job Matcher service is currently unavailable. Please try again later — no placeholder scores are shown.');
+                return;
             }
+
+            setMatchResults({
+                ...res.data,
+                ranked_jobs: res.data.ranked_jobs.map((job) => {
+                    const { matched, missing } = reconcileSkillsWithProfile(job, skills);
+                    return { ...job, matched_skills: matched, missing_skills: missing };
+                }),
+            });
         } catch (err) {
-            console.error('Semantic match error:', err);
+            console.error('Job match error:', err);
+            setMatchResults(null);
+            setMatchError('Could not reach the Job Matcher service. Please check your connection and try again.');
         } finally {
             setMatchingLoading(false);
         }
     };
 
-    const handleAskRagAgent = async (e) => {
+    const handleAskCareerAssistant = async (e) => {
         e.preventDefault();
-        if (!ragQuestion.trim()) return;
-        setRagLoading(true);
+        if (!assistantQuestion.trim()) return;
+        setAssistantLoading(true);
+        setAssistantError('');
         try {
-            const { resumeText, skills } = getDraftContext();
+            const { resumeText, skills } = await getUserProfileContext();
+            if (skills.length === 0 && !resumeText) {
+                setAssistantResult(null);
+                setAssistantError('Please add your skills in Profile or Resume Builder before asking the Career Assistant.');
+                return;
+            }
+
             const res = await api.post('/jobs/rag-agent', {
-                question: ragQuestion,
+                question: assistantQuestion,
                 resume_text: resumeText,
                 candidate_skills: skills,
                 top_k: 3
             });
-            if (res.data) {
-                setRagResult(res.data);
-            }
-        } catch (err) {
-            console.error('RAG agent error:', err);
-        } finally {
-            setRagLoading(false);
-        }
-    };
 
-    const handleFetchEvals = async () => {
-        setEvalLoading(true);
-        setShowEvalModal(true);
-        try {
-            const [res, tradeoffRes] = await Promise.all([
-                api.get('/jobs/ml/evals'),
-                api.get('/jobs/ml/tradeoff-evals').catch(() => ({ data: null }))
-            ]);
-            if (res.data) {
-                setEvalResults(res.data);
+            if (!res.data || res.data.synthesis_mode === 'fallback-grounded') {
+                setAssistantResult(null);
+                setAssistantError('Career Assistant is currently unavailable. Please try again later.');
+                return;
             }
-            if (tradeoffRes?.data) {
-                setTradeoffResults(tradeoffRes.data);
-            }
+
+            setAssistantResult(res.data);
         } catch (err) {
-            console.error('Failed to fetch ML evals:', err);
+            console.error('Career Assistant error:', err);
+            setAssistantResult(null);
+            setAssistantError('Could not reach the Career Assistant right now. Please try again later.');
         } finally {
-            setEvalLoading(false);
+            setAssistantLoading(false);
         }
     };
 
@@ -200,7 +264,7 @@ const JobTracker = () => {
                 role: job.title,
                 status: 'wishlist',
                 location: job.location,
-                notes: `AI Match: ${job.match_percentage}% • Cosine: ${job.cosine_similarity} • Missing: ${job.missing_skills.join(', ')}`,
+                notes: `Sample job • Match: ${job.match_percentage}% • Skills to learn: ${(job.missing_skills || []).join(', ')}`,
             });
             if (response.data) {
                 const newApp = response.data.application || response.data;
@@ -221,11 +285,11 @@ const JobTracker = () => {
                         <div className="w-1 h-7 bg-brand-primary rounded-full"/>
                         <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
                             <Briefcase className="h-8 w-8 text-brand-primary"/>
-                            Internship & Career Engine
+                            Job Tracker
                         </h1>
                     </div>
                     <p className="text-slate-500 dark:text-zinc-400 text-sm ml-[19px]">
-                        Pipeline tracking & deep semantic vector matching powered by Sentence-BERT.
+                        Track your applications and discover roles that match your profile.
                     </p>
                 </div>
 
@@ -234,9 +298,9 @@ const JobTracker = () => {
                     <div className="flex bg-slate-100 dark:bg-zinc-900 p-1 rounded-xl border border-slate-200 dark:border-zinc-800 text-xs font-bold">
                         <button
                             onClick={() => setActiveTab('kanban')}
-                            className={`px-3.5 py-1.5 rounded-lg transition-all ${
-                                activeTab === 'kanban' 
-                                    ? 'bg-white dark:bg-zinc-800 text-slate-900 dark:text-white shadow-sm' 
+                            className={`px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
+                                activeTab === 'kanban'
+                                    ? 'bg-white dark:bg-zinc-800 text-slate-900 dark:text-white shadow-sm'
                                     : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
                             }`}
                         >
@@ -244,23 +308,23 @@ const JobTracker = () => {
                         </button>
                         <button
                             onClick={() => {
-                                setActiveTab('semantic');
-                                if (!matchResults) handleRunSemanticMatch();
+                                setActiveTab('matcher');
+                                if (!matchResults && !matchError) handleRunJobMatch();
                             }}
-                            className={`px-3.5 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
-                                activeTab === 'semantic' 
-                                    ? 'bg-brand-primary text-white shadow-sm' 
+                            className={`px-3.5 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
+                                activeTab === 'matcher'
+                                    ? 'bg-brand-primary text-white shadow-sm'
                                     : 'text-slate-500 hover:text-brand-primary dark:hover:text-white'
                             }`}
                         >
                             <Sparkles className="h-3.5 w-3.5" />
-                            AI Semantic Matcher
+                            Job Matcher
                         </button>
                     </div>
 
-                    <button 
-                        onClick={() => setShowAddModal(true)} 
-                        className="flex items-center gap-1.5 px-4 py-2 bg-brand-primary text-white rounded-xl text-xs font-semibold hover:bg-brand-primary/95 transition-all shadow-md"
+                    <button
+                        onClick={() => setShowAddModal(true)}
+                        className="flex items-center gap-1.5 px-4 py-2 bg-brand-primary text-white rounded-xl text-xs font-semibold hover:bg-brand-primary/95 transition-all shadow-md cursor-pointer"
                     >
                         <Plus className="h-4 w-4"/>
                         Add Application
@@ -307,13 +371,13 @@ const JobTracker = () => {
                                     <div className="flex-1 space-y-3 min-h-[350px]">
                                         <AnimatePresence mode="popLayout">
                                             {colApps.map((app) => (
-                                                <motion.div 
-                                                    key={app.id} 
-                                                    layout 
-                                                    initial={{ opacity: 0, scale: 0.95 }} 
-                                                    animate={{ opacity: 1, scale: 1 }} 
-                                                    exit={{ opacity: 0, scale: 0.95 }} 
-                                                    transition={{ duration: 0.2 }} 
+                                                <motion.div
+                                                    key={app.id}
+                                                    layout
+                                                    initial={{ opacity: 0, scale: 0.95 }}
+                                                    animate={{ opacity: 1, scale: 1 }}
+                                                    exit={{ opacity: 0, scale: 0.95 }}
+                                                    transition={{ duration: 0.2 }}
                                                     className="p-4 rounded-xl border border-slate-200/40 dark:border-zinc-800/60 bg-white/75 dark:bg-[#0A0A0C]/75 backdrop-blur-xl flex flex-col justify-between hover:shadow-md transition-all group"
                                                 >
                                                     <div className="space-y-2">
@@ -339,10 +403,10 @@ const JobTracker = () => {
                                                         <span>Move state:</span>
                                                         <div className="flex gap-1">
                                                             {columns.filter(c => c.id !== app.status).map(c => (
-                                                                <button 
-                                                                    key={c.id} 
-                                                                    onClick={() => handleMoveStatus(app.id, c.id)} 
-                                                                    className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-900 text-slate-500 hover:text-brand-primary transition-colors"
+                                                                <button
+                                                                    key={c.id}
+                                                                    onClick={() => handleMoveStatus(app.id, c.id)}
+                                                                    className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-900 text-slate-500 hover:text-brand-primary transition-colors cursor-pointer"
                                                                 >
                                                                     {c.label.substring(0, 1)}
                                                                 </button>
@@ -360,151 +424,108 @@ const JobTracker = () => {
                 </>
             )}
 
-            {/* TAB 2: AI / ML SEMANTIC RETRIEVAL & VECTOR MATCHING */}
-            {activeTab === 'semantic' && (
+            {/* TAB 2: SIMPLE STUDENT-FRIENDLY JOB MATCHER */}
+            {activeTab === 'matcher' && (
                 <div className="space-y-6">
-                    {/* ML Model Architecture Banner */}
-                    <div className="p-5 rounded-2xl border border-brand-primary/30 bg-gradient-to-r from-brand-primary/5 via-purple-500/5 to-transparent dark:from-brand-primary/10 dark:via-purple-500/10 dark:to-transparent backdrop-blur-xl">
-                        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
-                            <div className="space-y-1">
-                                <div className="flex items-center gap-2">
-                                    <Cpu className="h-5 w-5 text-brand-primary" />
-                                    <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
-                                        PyTorch Sentence-BERT & ChromaDB HNSW Vector Retrieval
-                                    </h3>
-                                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
-                                        Active Model
-                                    </span>
-                                </div>
-                                <p className="text-xs text-slate-500 dark:text-zinc-400">
-                                    Architecture: <code className="text-brand-primary font-mono font-bold">all-MiniLM-L6-v2</code> (384-D dense embeddings) indexed into a <strong>ChromaDB HNSW graph</strong> (cosine metric space) with <strong>Scikit-Learn</strong> re-ranking.
-                                </p>
-                            </div>
-
-                            <div className="flex items-center gap-3">
-                                <button
-                                    onClick={handleFetchEvals}
-                                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-all cursor-pointer"
-                                >
-                                    <BarChart2 className="h-4 w-4 text-purple-500" />
-                                    View Evals Benchmark
-                                </button>
-                                <button
-                                    onClick={handleRunSemanticMatch}
-                                    disabled={matchingLoading}
-                                    className="flex items-center gap-2 px-4 py-2 bg-brand-primary text-white rounded-xl text-xs font-bold hover:bg-brand-primary/95 transition-all shadow-md disabled:opacity-50 cursor-pointer"
-                                >
-                                    <Sparkles className="h-4 w-4" />
-                                    {matchingLoading ? 'Encoding & Querying...' : 'Re-run Semantic Match'}
-                                </button>
-                            </div>
-                        </div>
-
-                        {/* ML Specs bar */}
-                        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-4 pt-4 border-t border-slate-200/50 dark:border-zinc-800/50 text-[11px]">
-                            <div>
-                                <span className="text-slate-400 block">Embedding Model</span>
-                                <span className="font-bold text-slate-700 dark:text-zinc-200">SentenceTransformer (384-D)</span>
-                            </div>
-                            <div>
-                                <span className="text-slate-400 block">Vector Index</span>
-                                <span className="font-bold text-slate-700 dark:text-zinc-200">ChromaDB HNSW (M=16, ef=128)</span>
-                            </div>
-                            <div>
-                                <span className="text-slate-400 block">Distance Metric</span>
-                                <span className="font-bold text-slate-700 dark:text-zinc-200">Cosine Distance & Dot Product</span>
-                            </div>
-                            <div>
-                                <span className="text-slate-400 block">Re-ranking Engine</span>
-                                <span className="font-bold text-slate-700 dark:text-zinc-200">Scikit-Learn Pairwise Cosine</span>
-                            </div>
-                        </div>
-                    </div>
-
-                                {/* GraphRAG & Tool-Calling Agent Bar */}
-                    <div className="p-4 rounded-2xl border border-slate-200/70 dark:border-zinc-800/80 bg-white/80 dark:bg-[#0A0A0C]/80 backdrop-blur-xl space-y-3">
-                        <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold text-slate-800 dark:text-zinc-200 flex items-center gap-1.5">
-                                <Sparkles className="h-3.5 w-3.5 text-brand-primary" />
-                                Ask GraphRAG Career Agent (PII-Scrubbed + Tool Calling)
+                    {/* Ask Career Assistant */}
+                    <div className="p-5 rounded-2xl border border-slate-200/70 dark:border-zinc-800/80 bg-white/80 dark:bg-[#0A0A0C]/80 backdrop-blur-xl space-y-3 shadow-sm">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                                <Sparkles className="h-4 w-4 text-brand-primary" />
+                                Ask Career Assistant
                             </span>
-                            {ragResult && (
-                                <span className="text-[10px] font-mono text-slate-400">
-                                    {ragResult.latency_ms}ms • PII redacted: {ragResult.pii_redacted_count} • {ragResult.synthesis_mode}
-                                </span>
-                            )}
+                            <button
+                                onClick={handleRunJobMatch}
+                                disabled={matchingLoading}
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                            >
+                                {matchingLoading ? 'Matching...' : 'Refresh Matches'}
+                            </button>
                         </div>
-                        <form onSubmit={handleAskRagAgent} className="flex gap-2">
+
+                        <form onSubmit={handleAskCareerAssistant} className="flex flex-col sm:flex-row gap-2">
                             <input
                                 type="text"
-                                value={ragQuestion}
-                                onChange={(e) => setRagQuestion(e.target.value)}
-                                placeholder="Ask about best-fit roles, skill gaps, or graph learning paths..."
-                                className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/60 text-xs focus:outline-none"
+                                value={assistantQuestion}
+                                onChange={(e) => setAssistantQuestion(e.target.value)}
+                                placeholder="Ask which role fits you best or what skills to learn next..."
+                                className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/60 text-xs focus:outline-none"
                             />
                             <button
                                 type="submit"
-                                disabled={ragLoading}
-                                className="px-4 py-2 bg-slate-900 dark:bg-brand-primary text-white rounded-xl text-xs font-bold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                                disabled={assistantLoading}
+                                className="px-4 py-2.5 bg-brand-primary text-white rounded-xl text-xs font-bold hover:bg-brand-primary/95 disabled:opacity-50 cursor-pointer shrink-0"
                             >
-                                {ragLoading ? 'Running Tools...' : 'Ask Agent'}
+                                {assistantLoading ? 'Thinking...' : 'Ask Career Assistant'}
                             </button>
                         </form>
-                        {ragResult && (
-                            <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-900/70 border border-slate-200/50 dark:border-zinc-800 space-y-2 text-xs">
-                                <p className="text-slate-700 dark:text-zinc-200 leading-relaxed">{ragResult.answer}</p>
-                                {ragResult.tool_trace && (
-                                    <div className="flex flex-wrap gap-1.5 pt-1">
-                                        {ragResult.tool_trace.map((t) => (
-                                            <span key={t.step} className="px-2 py-0.5 rounded text-[10px] font-mono bg-brand-primary/10 text-brand-primary border border-brand-primary/20">
-                                                {t.step}. {t.tool}
-                                            </span>
-                                        ))}
-                                    </div>
-                                )}
+
+                        {assistantError && (
+                            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                                <AlertCircle className="h-4 w-4 shrink-0" />
+                                <span>{assistantError}</span>
+                            </div>
+                        )}
+
+                        {assistantResult && (
+                            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-zinc-900/70 border border-slate-200/60 dark:border-zinc-800 text-xs text-slate-700 dark:text-zinc-200 leading-relaxed">
+                                {assistantResult.answer}
                             </div>
                         )}
                     </div>
 
-                    {/* Matched Job Results */}
+                    {/* Job Match Results or Honest Error State */}
                     {matchingLoading ? (
                         <div className="py-16 text-center space-y-3">
                             <div className="h-8 w-8 mx-auto animate-spin rounded-full border-4 border-brand-primary border-t-transparent" />
-                            <p className="text-xs font-semibold text-slate-500">Chunking resume tokens & calculating cosine similarity on HNSW graph...</p>
+                            <p className="text-xs font-semibold text-slate-500">Finding roles that match your profile...</p>
+                        </div>
+                    ) : matchError ? (
+                        <div className="p-6 rounded-2xl border border-rose-200 dark:border-rose-500/30 bg-rose-50/70 dark:bg-rose-500/10 text-center space-y-3">
+                            <AlertCircle className="h-7 w-7 mx-auto text-rose-500" />
+                            <div className="space-y-1">
+                                <h3 className="text-sm font-bold text-rose-700 dark:text-rose-300">Unable to load job matches</h3>
+                                <p className="text-xs text-rose-600 dark:text-rose-300/90 max-w-md mx-auto">{matchError}</p>
+                            </div>
+                            <button
+                                onClick={handleRunJobMatch}
+                                className="px-4 py-2 bg-rose-600 text-white rounded-xl text-xs font-bold hover:bg-rose-700 transition-colors cursor-pointer"
+                            >
+                                Try Again
+                            </button>
                         </div>
                     ) : matchResults && matchResults.ranked_jobs ? (
                         <div className="space-y-4">
-                            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-zinc-400">
                                 <span>
-                                    Found <strong>{matchResults.total_matched}</strong> matching opportunities based on your skills: {' '}
-                                    <span className="text-brand-primary font-bold">{matchResults.candidate_skills_detected.slice(0, 5).join(', ')}</span>
-                                </span>
-                                <span className="text-[10px] bg-slate-100 dark:bg-zinc-800 px-2 py-1 rounded">
-                                    Processed {matchResults.chunks_processed} semantic chunks
+                                    Showing <strong>{matchResults.ranked_jobs.length}</strong> sample roles matched against your profile skills.
                                 </span>
                             </div>
 
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 {matchResults.ranked_jobs.map((job) => (
-                                    <div 
-                                        key={job.job_id} 
+                                    <div
+                                        key={job.job_id}
                                         className="p-5 rounded-2xl border border-slate-200/70 dark:border-zinc-800/80 bg-white/80 dark:bg-[#0A0A0C]/80 backdrop-blur-xl shadow-sm hover:border-brand-primary/40 transition-all flex flex-col justify-between space-y-4"
                                     >
                                         <div className="space-y-3">
                                             {/* Header */}
                                             <div className="flex justify-between items-start gap-3">
                                                 <div>
-                                                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">{job.title}</h3>
-                                                    <p className="text-xs text-slate-500">{job.company} • {job.location}</p>
-                                                </div>
-                                                <div className="text-right">
-                                                    <div className={`px-2.5 py-1 rounded-lg text-xs font-black inline-flex items-center gap-1 ${
-                                                        job.match_percentage >= 85 
-                                                            ? 'bg-emerald-500/10 text-emerald-500 border border-emerald-500/20' 
-                                                            : 'bg-amber-500/10 text-amber-500 border border-amber-500/20'
-                                                    }`}>
-                                                        {job.match_percentage}% Match
+                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">{job.title}</h3>
+                                                        <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400 border border-slate-200 dark:border-zinc-700">
+                                                            Sample
+                                                        </span>
                                                     </div>
+                                                    <p className="text-xs text-slate-500 mt-0.5">{job.company} • {job.location}</p>
+                                                </div>
+                                                <div className={`px-2.5 py-1 rounded-lg text-xs font-black shrink-0 ${
+                                                    job.match_percentage >= 70
+                                                        ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                                                        : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
+                                                }`}>
+                                                    {job.match_percentage}% Match
                                                 </div>
                                             </div>
 
@@ -512,39 +533,27 @@ const JobTracker = () => {
                                                 {job.description}
                                             </p>
 
-                                            {/* Vector & GraphRAG Metrics */}
-                                            <div className="flex flex-wrap items-center gap-3 text-[10px] font-mono bg-slate-50 dark:bg-zinc-900/60 p-2 rounded-lg border border-slate-100 dark:border-zinc-900">
-                                                <span className="text-slate-400">Cosine Sim: <strong className="text-slate-700 dark:text-zinc-200">{job.cosine_similarity}</strong></span>
-                                                {job.graph_score !== undefined && (
-                                                    <span className="text-slate-400">• GraphRAG: <strong className="text-purple-500">{job.graph_score}</strong></span>
-                                                )}
-                                                <span className="text-slate-400">• Coverage: <strong className="text-slate-700 dark:text-zinc-200">{job.skill_coverage}</strong></span>
-                                            </div>
-
-                                            {/* GraphRAG Reasoning Paths */}
-                                            {job.reasoning_paths && job.reasoning_paths.length > 0 && (
-                                                <div className="text-[10px] font-mono text-purple-600 dark:text-purple-400 bg-purple-500/5 border border-purple-500/15 px-2.5 py-1.5 rounded-lg">
-                                                    Graph Path: {job.reasoning_paths[0]}
-                                                </div>
-                                            )}
-
                                             {/* Matched Skills */}
                                             <div className="space-y-1.5">
                                                 <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider">Matched Skills</span>
                                                 <div className="flex flex-wrap gap-1.5">
-                                                    {job.matched_skills.map((skill) => (
-                                                        <span key={skill} className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20 flex items-center gap-1">
-                                                            <CheckCircle2 className="h-2.5 w-2.5" />
-                                                            {skill}
-                                                        </span>
-                                                    ))}
+                                                    {job.matched_skills && job.matched_skills.length > 0 ? (
+                                                        job.matched_skills.map((skill) => (
+                                                            <span key={skill} className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20 flex items-center gap-1">
+                                                                <CheckCircle2 className="h-2.5 w-2.5" />
+                                                                {skill}
+                                                            </span>
+                                                        ))
+                                                    ) : (
+                                                        <span className="text-[11px] text-slate-400">No direct profile skill matches yet.</span>
+                                                    )}
                                                 </div>
                                             </div>
 
-                                            {/* Missing Gaps */}
+                                            {/* Skill Gap */}
                                             {job.missing_skills && job.missing_skills.length > 0 && (
                                                 <div className="space-y-1.5">
-                                                    <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider">Skill Gap (Learn for 100% Fit)</span>
+                                                    <span className="text-[10px] font-bold uppercase text-slate-400 tracking-wider">Skill Gap</span>
                                                     <div className="flex flex-wrap gap-1.5">
                                                         {job.missing_skills.map((skill) => (
                                                             <span key={skill} className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-500/20 flex items-center gap-1">
@@ -569,90 +578,6 @@ const JobTracker = () => {
                             </div>
                         </div>
                     ) : null}
-                </div>
-            )}
-
-            {/* EVALUATION BENCHMARK MODAL */}
-            {showEvalModal && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-                    <div className="fixed inset-0 bg-slate-900/40 dark:bg-black/60 backdrop-blur-sm" onClick={() => setShowEvalModal(false)}/>
-                    <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="w-full max-w-lg bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 relative z-10 shadow-2xl space-y-4">
-                        <div className="flex items-center justify-between border-b border-slate-100 dark:border-zinc-900 pb-3">
-                            <div className="flex items-center gap-2">
-                                <Activity className="h-5 w-5 text-brand-primary" />
-                                <h3 className="text-sm font-bold text-slate-900 dark:text-white">ML Model Evaluation & Benchmark</h3>
-                            </div>
-                            <button onClick={() => setShowEvalModal(false)} className="text-slate-400 hover:text-slate-600">
-                                <X className="h-4 w-4"/>
-                            </button>
-                        </div>
-
-                        {evalLoading ? (
-                            <div className="py-8 text-center space-y-2">
-                                <div className="h-6 w-6 mx-auto animate-spin rounded-full border-2 border-brand-primary border-t-transparent" />
-                                <p className="text-xs text-slate-500">Executing benchmark test on 25 curated resume pairs...</p>
-                            </div>
-                        ) : evalResults ? (
-                            <div className="space-y-4 text-xs">
-                                <div className="p-3 bg-slate-50 dark:bg-zinc-900 rounded-xl border border-slate-200/60 dark:border-zinc-800">
-                                    <div className="flex justify-between items-center mb-2">
-                                        <span className="font-bold text-slate-700 dark:text-zinc-200">Benchmark Test Status</span>
-                                        <span className="px-2 py-0.5 rounded font-extrabold bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
-                                            {evalResults.status}
-                                        </span>
-                                    </div>
-                                    <p className="text-[11px] text-slate-500">Tested on {evalResults.dataset_pairs} curated technical candidate and job description pairs against human ground truth labels.</p>
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-3">
-                                    <div className="p-3 bg-white dark:bg-zinc-900/50 rounded-xl border border-slate-200/50 dark:border-zinc-800">
-                                        <span className="text-[10px] uppercase font-bold text-slate-400 block">Precision Score</span>
-                                        <span className="text-xl font-black text-emerald-500">{(evalResults.precision_score * 100).toFixed(1)}%</span>
-                                    </div>
-                                    <div className="p-3 bg-white dark:bg-zinc-900/50 rounded-xl border border-slate-200/50 dark:border-zinc-800">
-                                        <span className="text-[10px] uppercase font-bold text-slate-400 block">Mean Reciprocal Rank (MRR)</span>
-                                        <span className="text-xl font-black text-brand-primary">{evalResults.mean_reciprocal_rank.toFixed(2)}</span>
-                                    </div>
-                                    <div className="p-3 bg-white dark:bg-zinc-900/50 rounded-xl border border-slate-200/50 dark:border-zinc-800">
-                                        <span className="text-[10px] uppercase font-bold text-slate-400 block">Mean Absolute Error (MAE)</span>
-                                        <span className="text-xl font-black text-slate-700 dark:text-zinc-200">{evalResults.mean_absolute_error.toFixed(4)}</span>
-                                    </div>
-                                    <div className="p-3 bg-white dark:bg-zinc-900/50 rounded-xl border border-slate-200/50 dark:border-zinc-800">
-                                        <span className="text-[10px] uppercase font-bold text-slate-400 block">Class Separation Margin</span>
-                                        <span className="text-xl font-black text-purple-500">+{evalResults.class_separation_margin.toFixed(4)}</span>
-                                    </div>
-                                </div>
-
-                                <div className="text-[11px] text-slate-500 dark:text-zinc-400 space-y-1">
-                                    <p>• Relevant pair average cosine: <strong>{evalResults.mean_relevant_cosine_similarity}</strong></p>
-                                    <p>• Irrelevant pair average cosine: <strong>{evalResults.mean_irrelevant_cosine_similarity}</strong></p>
-                                </div>
-
-                                {tradeoffResults && tradeoffResults.tradeoff_comparison && (
-                                    <div className="pt-3 border-t border-slate-200/60 dark:border-zinc-800 space-y-2">
-                                        <span className="text-[10px] uppercase font-bold text-slate-400 block">
-                                            SQLite Trade-Off & Safety Eval ({tradeoffResults.dataset_size} pairs incl. hard negatives)
-                                        </span>
-                                        <div className="space-y-1">
-                                            {tradeoffResults.tradeoff_comparison.map((row) => (
-                                                <div key={row.method} className="flex justify-between items-center text-[11px] bg-slate-50 dark:bg-zinc-900/60 px-2.5 py-1.5 rounded-lg">
-                                                    <span className="font-semibold text-slate-700 dark:text-zinc-200">{row.method}</span>
-                                                    <span className="font-mono text-[10px] text-slate-500">
-                                                        AUC {row.roc_auc} • ρ {row.spearman_rho} • p95 {row.p95_latency_ms}ms
-                                                    </span>
-                                                </div>
-                                            ))}
-                                        </div>
-                                        {tradeoffResults.responsible_ai_safety && (
-                                            <div className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
-                                                Safety: PII Scrub {(tradeoffResults.responsible_ai_safety.pii_scrub_pass_rate * 100).toFixed(0)}% • Injection Resisted: {String(tradeoffResults.responsible_ai_safety.prompt_injection_resisted)}
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
-                        ) : null}
-                    </motion.div>
                 </div>
             )}
 
@@ -701,7 +626,7 @@ const JobTracker = () => {
                                 <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Referral details, interview dates..." className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-zinc-900/40 focus:outline-none"/>
                             </div>
 
-                            <button type="submit" className="w-full py-2.5 bg-brand-primary text-white rounded-xl font-bold hover:bg-brand-primary/95 transition-all text-center">
+                            <button type="submit" className="w-full py-2.5 bg-brand-primary text-white rounded-xl font-bold hover:bg-brand-primary/95 transition-all text-center cursor-pointer">
                                 Create Card
                             </button>
                         </form>

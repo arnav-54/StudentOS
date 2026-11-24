@@ -147,12 +147,48 @@ StudentOS/
 │   │   ├── routes/      # API routes
 │   │   ├── services/    # Business logic
 │   │   ├── middlewares/ # Auth & validation
-│   │   └── index.ts     # Server entry point
+│   │   └── index.js     # Server entry point
 │   ├── prisma/
 │   │   └── schema.prisma # Database schema
 │   └── package.json
+├── ml-service/          # Python FastAPI ML & Job Matching service
+│   ├── chunking.py      # Section & sliding-window chunker
+│   ├── embeddings.py    # Sentence-BERT (all-MiniLM-L6-v2) loader
+│   ├── vector_store.py  # ChromaDB HNSW index (5 sample jobs)
+│   ├── graph_rag.py     # NetworkX skill knowledge graph
+│   ├── matcher.py       # Hybrid ranker (vector + graph + skill overlap)
+│   ├── rag_agent.py     # Career Assistant pipeline with PII scrubbing
+│   ├── evals/           # Curated benchmarks & SQLite tradeoff eval
+│   └── train_pytorch_cv.py # PyTorch MLP vs LogReg 5-fold CV script
 └── README.md
 ```
+
+---
+
+## 🧠 ML Job Matching Service (Technical Details)
+
+Technical architecture and benchmark metrics live here rather than inside the student-facing UI:
+
+- **Embedding Model:** `sentence-transformers/all-MiniLM-L6-v2` (384-D L2-normalized vectors, PyTorch) loaded locally from Hugging Face cache (`local_files_only=True`) with `HF_HUB_OFFLINE=1`.
+- **Chunking:** Section-based parser (`skills`, `projects`, `experience`, `education`) + recursive sliding window (`180` words, `35`-word overlap).
+- **Vector Index:** **ChromaDB** persistent HNSW graph (`hnsw:space: cosine`, `M=16`, `construction_ef=128`, `search_ef=64`) indexing **5 sample job postings**.
+- **Skill Knowledge Graph:** **NetworkX** graph (`graph_rag.py`) with 30 curated skill-relation edges plus job `requires` edges for 1-hop / 2-hop proximity scoring and learning-path suggestions.
+- **Hybrid Ranker (`matcher.py`):**
+  `0.55 * cosine_similarity + 0.25 * graph_score + 0.20 * skill_coverage_ratio`
+- **Career Assistant (`rag_agent.py`):** Sequential pipeline: `scrub_pii` → `chunk_and_embed` → `retrieve_jobs_hnsw` → `query_skill_knowledge_graph` → grounded synthesis with `[job_id]` citations (uses Gemini when `GEMINI_API_KEY` is configured, otherwise deterministic grounded text).
+- **Benchmarks (`ml-service/evals/tradeoff_eval.py`, 30 curated pairs incl. 5 hard cross-tech negatives, stored in SQLite):**
+
+| Method | ROC-AUC | Spearman ρ | p95 Latency (ms) | Local Cost / 1k |
+| :--- | :---: | :---: | :---: | :---: |
+| Skill Overlap Only | `0.8504` | `0.7677` | `0.00` | `$0.00` |
+| Sentence-BERT Cosine | `0.9152` | `0.7892` | `9.65` | `$0.00` |
+| **Hybrid (Vector + Graph + Skill)** | **`0.9286`** | **`0.8504`** | **`8.13`** | **`$0.00`** |
+
+- **Supervised Classifier Experiments (`train_pytorch_cv.py`, 50 curated pairs — 33 positive / 17 negative, 5-fold stratified CV):**
+  - PyTorch MLP (`4 → 16 → 1`): `86.00% ± 10.20%` Acc | `0.8917` F1 | `0.9536` ROC-AUC
+  - Logistic Regression: `84.00% ± 8.00%` Acc | `0.8845` F1 | `0.9631` ROC-AUC
+- **Safety Checks:** Email/phone PII scrubbing (`100%` pass on test cases) and prompt-injection resilience test (`adversarial_cosine_score: 0.1879`).
+- **Current Limitations:** Job listings are **5 sample postings**; benchmarks and knowledge-graph edges are manually curated/synthetic; `ml-service` must be running and reachable via `ML_SERVICE_URL` for live matching (the frontend shows an error state instead of fake fallback scores when the ML service is unavailable).
 
 ---
 
